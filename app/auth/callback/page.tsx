@@ -1,31 +1,41 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
 
 export default function AuthCallbackPage() {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
+  const hasRun = useRef(false);
 
   useEffect(() => {
+    // Prevent React Strict Mode from exchanging the same PKCE code twice
+    if (hasRun.current) return;
+    hasRun.current = true;
+
     const handleCallback = async () => {
       try {
-        // Get the hash fragment (everything after #)
         const hashParams = new URLSearchParams(
           window.location.hash.substring(1),
         );
         const accessToken = hashParams.get("access_token");
         const refreshToken = hashParams.get("refresh_token");
 
-        // Also check for query params (PKCE flow)
         const urlParams = new URLSearchParams(window.location.search);
         const code = urlParams.get("code");
 
+        // Wait for createBrowserClient's built-in URL initialization first
+        const { data: sessionData } = await supabase.auth.getSession();
         let user = null;
 
-        // Handle implicit flow (hash-based tokens)
-        if (accessToken && refreshToken) {
+        if (sessionData.session) {
+          const { data: userData } = await supabase.auth.getUser();
+          user = userData.user ?? null;
+        }
+
+        // Handle implicit flow (hash-based tokens) if not already set
+        if (!user && accessToken && refreshToken) {
           console.log("✅ Found tokens in hash, setting session...");
 
           const { data, error } = await supabase.auth.setSession({
@@ -49,7 +59,7 @@ export default function AuthCallbackPage() {
           user = data.user;
         }
 
-        // Handle PKCE flow (code-based)
+        // Handle PKCE flow (code-based) only if the SDK hasn't already exchanged it
         if (!user && code) {
           console.log("✅ Found code, exchanging for session...");
 
@@ -70,6 +80,15 @@ export default function AuthCallbackPage() {
           }
 
           user = data.user;
+        }
+
+        // Strip code/tokens from the URL so a refresh doesn't reuse a spent code
+        if (code || accessToken) {
+          window.history.replaceState(
+            {},
+            document.title,
+            window.location.pathname,
+          );
         }
 
         if (!user) {

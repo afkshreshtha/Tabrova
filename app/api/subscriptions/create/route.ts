@@ -97,12 +97,16 @@ export async function POST(request: Request) {
 
     const restaurantRecord = restaurant as Record<string, unknown>;
     const ownerId = restaurantRecord.owner_id ?? restaurantRecord.user_id;
+    const billingEmail = String(restaurant.email ?? "").trim();
+    const billingPhone = String(restaurant.phone ?? "")
+      .replace(/\s+/g, "")
+      .trim();
 
     if (!ownerId || ownerId !== user.id) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    if (!restaurant.email?.trim() || !restaurant.phone?.trim()) {
+    if (!billingEmail || !billingPhone) {
       return NextResponse.json(
         {
           error:
@@ -149,10 +153,12 @@ export async function POST(request: Request) {
       .eq("restaurant_id", restaurantId)
       .maybeSingle();
 
-    const existingSub = existingSubData as (typeof existingSubData & {
-      pending_plan_id?: string | null;
-      pending_billing_cycle?: string | null;
-    }) | null;
+    const existingSub = existingSubData as
+      | (typeof existingSubData & {
+          pending_plan_id?: string | null;
+          pending_billing_cycle?: string | null;
+        })
+      | null;
 
     if (existingSub?.status === "active") {
       return NextResponse.json(
@@ -210,13 +216,15 @@ export async function POST(request: Request) {
     if (!customerId) {
       const customer = (await razorpay.customers.create({
         name: restaurant.name,
-        email: restaurant.email.trim(),
-        contact: restaurant.phone.trim(),
+        email: billingEmail,
+        contact: billingPhone,
         fail_existing: 0,
         notes: {
           restaurant_id: restaurantId,
         },
-      } as Parameters<typeof razorpay.customers.create>[0])) as RazorpayCustomer;
+      } as Parameters<
+        typeof razorpay.customers.create
+      >[0])) as RazorpayCustomer;
 
       const { data: conflictingSub } = await supabaseAdmin
         .from("restaurant_subscriptions")
